@@ -4,104 +4,117 @@ import { useEffect } from "react";
 
 export default function SecurityShield() {
 	useEffect(() => {
-		// ── 1. Bloquer window.open (popups JS classiques) ──────────────────────
-		window.open = () => {
-			console.warn("🚫 Popup bloquée par KATCH");
+		const originalOpen = window.open.bind(window);
+		let isMounted = true;
+
+		// 1. Intercepter window.open de manière réversible (restauration au démontage)
+		const safeOpen = (url, target, features) => {
+			if (!isMounted) return null;
+			// Autorise uniquement les ouvertures explicites locales / sans URL externe piégée
+			if (!url || typeof url !== "string") return null;
+			const isRelative = url.startsWith("/") && !url.startsWith("//");
+			if (isRelative) {
+				return originalOpen(url, target, features);
+			}
+			console.warn("🚫 Popup externe bloquée par KATCH :", url);
 			return null;
 		};
 
-		// ── 2. Bloquer les redirections de la page entière ─────────────────────
-		// Certaines pubs font window.location = "https://pub.com"
-		const locationDescriptor = Object.getOwnPropertyDescriptor(
-			window,
-			"location",
-		);
 		try {
-			Object.defineProperty(window, "location", {
-				set(val) {
-					console.warn("🚫 Redirection bloquée par KATCH:", val);
-					// On ne fait rien = on ignore la redirection
-				},
-				get() {
-					return locationDescriptor?.get
-						? locationDescriptor.get.call(this)
-						: location;
-				},
-				configurable: true,
-			});
-		} catch (e) {
-			// Certains navigateurs protègent window.location, pas grave
+			window.open = safeOpen;
+		} catch {
+			// Ignorer si le navigateur verrouille window.open
 		}
 
-		// ── 3. Bloquer les clics sur liens externes dans les iframes ───────────
-		// Les iframes ne peuvent pas cliquer en dehors d'eux-mêmes,
-		// mais des scripts peuvent injecter des éléments dans la page parent
+		// 2. Bloquer les clics sur liens externes injectés dans le DOM parent
 		const blockExternalLinks = (e) => {
-			const a = e.target.closest("a");
-			if (!a) return;
-			const href = a.getAttribute("href") || "";
-			const isInternal =
-				href.startsWith("/") ||
-				href.startsWith("#") ||
-				href.includes(window.location.hostname);
-			if (!isInternal && href.startsWith("http")) {
-				e.preventDefault();
-				e.stopPropagation();
-				console.warn("🚫 Lien externe bloqué par KATCH:", href);
+			const target = e.target instanceof Element ? e.target : null;
+			const anchor = target?.closest("a");
+			if (!anchor) return;
+
+			const href = (anchor.getAttribute("href") || "").trim();
+			if (!href || href.startsWith("#") || href.startsWith("/")) return;
+
+			try {
+				const parsed = new URL(href, window.location.origin);
+				const isSameOrigin = parsed.origin === window.location.origin;
+				const isHttp =
+					parsed.protocol === "http:" || parsed.protocol === "https:";
+				if (isHttp && !isSameOrigin) {
+					e.preventDefault();
+					e.stopPropagation();
+					console.warn("🚫 Lien externe bloqué par KATCH :", href);
+				}
+			} catch {
+				// URL malformée : ne pas bloquer aveuglément
 			}
 		};
+
 		document.addEventListener("click", blockExternalLinks, true);
 
-		// ── 4. Bloquer les nouvelles fenêtres via keyboard/touch sur iframe ────
-		// Empêche le focus sur l'iframe de déclencher des redirections au clic
-		const iframes = document.querySelectorAll("iframe");
-		const blurIframe = () => {
-			// On redonne le focus à la page principale après 100ms
-			// pour éviter que l'iframe "vole" le focus et redirige
-			setTimeout(() => {
-				if (document.activeElement?.tagName === "IFRAME") {
-					// On ne blur pas pour ne pas casser la vidéo,
-					// mais on intercepte les tentatives de navigation
-				}
-			}, 100);
-		};
-		window.addEventListener("blur", blurIframe);
+		// 3. Observer les iframes/overlays publicitaires injectés hors du lecteur
+		const isOverlayAd = (el) => {
+			if (!(el instanceof HTMLElement)) return false;
+			if (el.closest(".player-container")) return false;
 
-		// ── 5. Observer les nouveaux éléments injectés (overlay pubs) ──────────
+			if (el.tagName === "IFRAME") {
+				const src = el.getAttribute("src") || "";
+				return Boolean(src && !src.startsWith("/"));
+			}
+
+			if (el.tagName === "DIV" || el.tagName === "A") {
+				const style = window.getComputedStyle(el);
+				const zIndex = Number.parseInt(style.zIndex, 10);
+				const coversViewport =
+					style.position === "fixed" &&
+					!Number.isNaN(zIndex) &&
+					zIndex >= 9000 &&
+					(style.width === "100vw" ||
+						(el.getBoundingClientRect().width >= window.innerWidth * 0.95 &&
+							el.getBoundingClientRect().height >= window.innerHeight * 0.95));
+				return coversViewport;
+			}
+
+			return false;
+		};
+
 		const observer = new MutationObserver((mutations) => {
 			for (const mutation of mutations) {
 				for (const node of mutation.addedNodes) {
-					if (node.nodeType !== 1) continue;
-					const el = node;
-					// Supprimer les iframes injectées dynamiquement hors du player
-					if (el.tagName === "IFRAME") {
-						const src = el.getAttribute("src") || "";
-						const isPlayer = el.closest(".player-container");
-						if (!isPlayer && src && !src.startsWith("/")) {
-							console.warn("🚫 iframe pub supprimée:", src);
-							el.remove();
-						}
-					}
-					// Supprimer les overlays/pop-unders (divs plein écran positionnés en fixed)
-					if (el.tagName === "DIV" || el.tagName === "A") {
-						const style = window.getComputedStyle(el);
-						if (
-							style.position === "fixed" &&
-							(parseInt(style.zIndex) > 9000 || style.zIndex === "9999") &&
-							style.width === "100vw"
-						) {
-							console.warn("🚫 Overlay pub supprimé");
-							el.remove();
-						}
+					if (!(node instanceof Element)) continue;
+					if (isOverlayAd(node)) {
+						console.warn("🚫 Élément pub supprimé par KATCH :", node.tagName);
+						node.remove();
 					}
 				}
 			}
 		});
-		observer.observe(document.body, { childList: true, subtree: true });
+
+		if (document.body) {
+			observer.observe(document.body, { childList: true, subtree: true });
+		}
+
+		// 4. Garde-fou anti-blocage de scroll (utile après F12 / modales cassées)
+		const restoreScrollIfStuck = () => {
+			if (document.body?.style.overflow === "hidden") {
+				document.body.style.overflow = "";
+			}
+			if (document.documentElement?.style.overflow === "hidden") {
+				document.documentElement.style.overflow = "";
+			}
+		};
+
+		window.addEventListener("resize", restoreScrollIfStuck);
 
 		return () => {
+			isMounted = false;
+			try {
+				window.open = originalOpen;
+			} catch {
+				// Ignorer
+			}
 			document.removeEventListener("click", blockExternalLinks, true);
-			window.removeEventListener("blur", blurIframe);
+			window.removeEventListener("resize", restoreScrollIfStuck);
 			observer.disconnect();
 		};
 	}, []);
