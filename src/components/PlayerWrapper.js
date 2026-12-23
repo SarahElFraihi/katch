@@ -17,7 +17,9 @@ export default function PlayerWrapper({
 		(typeof videoUrl === "string" &&
 			videoUrl.includes("wwembed.wavewatch.bond"));
 
-	const sandboxAttr = undefined;
+	const sandboxAttr = shouldSandbox
+		? "allow-scripts allow-same-origin allow-forms allow-presentation"
+		: undefined;
 
 	const isFrembed =
 		Boolean(showFrembedButton) ||
