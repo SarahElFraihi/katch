@@ -104,17 +104,24 @@ export default async function WatchPage({ params, searchParams }) {
 
 	const tmdb = id;
 	const imdb = imdbId;
+	const wavewatchId = isSeriesOrAnime
+		? `ww-tv-${tmdb}-s${currentSeason}-e${currentEpisode}`
+		: `ww-movie-${tmdb}`;
 
 	// ─── SOURCES VF (100% Francophone) ────────────────
 	const serversVF = {
 		1: {
+			name: "WWEmbed",
+			url: `https://wwembed.wavewatch.bond/api/v1/streaming/${wavewatchId}`,
+		},
+		2: {
 			name: "FREMBED",
 			url: isSeriesOrAnime
 				? `https://frembed.work/api/serie.php?id=${tmdb}&sa=${currentSeason}&epi=${currentEpisode}`
 				: `https://frembed.work/api/film.php?id=${tmdb}`,
 		},
-		2: {
-			name: "VIDZY",
+		3: {
+			name: "VIDZY(mort)",
 			url: isSeriesOrAnime
 				? `https://vidzy.org/serie/${tmdb}/${currentSeason}/${currentEpisode}/vf?color=dc2626&autonext=1`
 				: `https://vidzy.org/movie/${tmdb}/vf?color=dc2626`,
@@ -152,6 +159,9 @@ export default async function WatchPage({ params, searchParams }) {
 	const servers = currentLang === "vf" ? serversVF : serversVO;
 	const videoUrl =
 		servers[currentServerKey]?.url || Object.values(servers)[0].url;
+	const isWavewatch = currentLang === "vf" && currentServerKey === "1";
+	const isFrembed =
+		typeof videoUrl === "string" && videoUrl.includes("frembed.work");
 
 	const releaseYear = (
 		data.release_date ||
@@ -229,7 +239,11 @@ export default async function WatchPage({ params, searchParams }) {
 				<div className="flex flex-col lg:flex-row gap-8">
 					<div className="flex-1">
 						{/* Player */}
-						<PlayerWrapper videoUrl={videoUrl} />
+						<PlayerWrapper
+							videoUrl={videoUrl}
+							sandboxPopups={isWavewatch}
+							showExtraButton={isFrembed}
+						/>
 
 						{/* Barre VF / VO + sources */}
 						<div className="bg-zinc-900 border-x border-b border-red-900/30 rounded-b-sm p-3 flex flex-col gap-3">
