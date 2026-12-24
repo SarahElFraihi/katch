@@ -107,6 +107,12 @@ export default async function WatchPage({ params, searchParams }) {
 	const wavewatchId = isSeriesOrAnime
 		? `ww-tv-${tmdb}-s${currentSeason}-e${currentEpisode}`
 		: `ww-movie-${tmdb}`;
+	const isMovieOrSeries = type === "movie" || type === "tv";
+	const tfxUrl = isMovieOrSeries
+		? type === "movie"
+			? `https://api.tfx10.sbs/sources.php?action=watch&type=movie&id=${tmdb}`
+			: `https://api.tfx10.sbs/sources.php?action=watch&type=tv&id=${tmdb}&s=${currentSeason}&e=${currentEpisode}`
+		: null;
 
 	// ─── SOURCES VF (100% Francophone) ────────────────
 	const serversVF = {
@@ -120,12 +126,14 @@ export default async function WatchPage({ params, searchParams }) {
 				? `https://frembed.work/api/serie.php?id=${tmdb}&sa=${currentSeason}&epi=${currentEpisode}`
 				: `https://frembed.work/api/film.php?id=${tmdb}`,
 		},
-		3: {
-			name: "VIDZY(mort)",
-			url: isSeriesOrAnime
-				? `https://vidzy.org/serie/${tmdb}/${currentSeason}/${currentEpisode}/vf?color=dc2626&autonext=1`
-				: `https://vidzy.org/movie/${tmdb}/vf?color=dc2626`,
-		},
+		...(tfxUrl
+			? {
+					3: {
+						name: "TOFLIX",
+						url: tfxUrl,
+					},
+				}
+			: {}),
 	};
 
 	// ─── SOURCES VO ───────────────
@@ -159,7 +167,9 @@ export default async function WatchPage({ params, searchParams }) {
 	const servers = currentLang === "vf" ? serversVF : serversVO;
 	const videoUrl =
 		servers[currentServerKey]?.url || Object.values(servers)[0].url;
-	const isWavewatch = currentLang === "vf" && currentServerKey === "1";
+	const isWavewatch =
+		(currentLang === "vf" && currentServerKey === "1") ||
+		(currentLang === "vf" && currentServerKey === "3");
 	const isFrembed =
 		typeof videoUrl === "string" && videoUrl.includes("frembed.work");
 
